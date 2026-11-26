@@ -1,51 +1,44 @@
 package config
 
 import (
-	"fmt"
-	"os"
+	"errors"
 
 	"github.com/spf13/pflag"
-	"github.com/spf13/viper"
 )
 
-const CONFIG_PATH = "/etc/vln.conf"
-
 type Config struct {
-	InterfaceName string `mapstructure:"interface_name" default:"amb0"`
-	CoreAddress   string `mapstructure:"core_address"`
+	GUID        string
+	CoreHost    string
+	CoreTCPPort string
 }
 
 func Init() (Config, bool, error) {
 
-	// Стандартный путь для конфига в системе: /etc/vln.conf
+	var debugFlag bool
 
-	// Проверяем существует ли файл конфига в системе
-	if _, err := os.Open(CONFIG_PATH); os.IsNotExist(err) {
-
-		// Если файла нет, не запускаем работу приложения,
-		// потому что для работы очень важно иметь IP-адрес
-		// ядра, которое будет менеджерить frames.
-		return Config{}, false, fmt.Errorf("[config-init-config_path] Файл конфигурации не существует по пути %s", CONFIG_PATH)
-	} else if err != nil {
-
-		// Проверяем нет ли других ошибок
-		// при открытии файла.
-		return Config{}, false, fmt.Errorf("[config-init-config_path] Ошибка при попытке открытия файла конфигурации по пути %s", CONFIG_PATH)
+	debugFlagValue := pflag.Bool("debug", false, "Включает вывод логов отладки.")
+	if debugFlagValue != nil {
+		debugFlag = *debugFlagValue
 	}
 
-	// Обрабатываем флаг debug,
-	// чтобы понимать какие логи выводить в дальнейшем.
-	debugFlag := pflag.Bool("debug", false, "Enable debug mod for logs.")
-
-	// Указываем путь к файлу конфигурации.
-	viper.SetConfigFile(CONFIG_PATH)
-
-	var cfg Config
-
-	if err := viper.Unmarshal(&cfg); err != nil {
-		return Config{}, false, fmt.Errorf("[config-init-unmarshal-config] Ошибка unmarshal конфига: %v", err)
+	guid := pflag.String("guid", "", "Идентификатор адаптера сети в windows.")
+	if guid == nil {
+		return Config{}, false, errors.New("guid не предоставлен")
 	}
 
-	return cfg, *debugFlag, nil
+	host := pflag.String("core_host", "", "Адрес ядра.")
+	if host == nil {
+		return Config{}, false, errors.New("core_host не предоставлен")
+	}
 
+	tcpPort := pflag.String("core_port", "", "TCP порт ядра.")
+	if tcpPort == nil {
+		return Config{}, false, errors.New("core_port не предоставлен")
+	}
+
+	return Config{
+		GUID:        *guid,
+		CoreHost:    *host,
+		CoreTCPPort: *tcpPort,
+	}, debugFlag, nil
 }
