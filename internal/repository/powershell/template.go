@@ -56,7 +56,7 @@ New-NetIPAddress -InterfaceIndex $tapIndex -AddressFamily IPv4 -IPAddress $tapIP
 	`
 
 func setVirtualIPCommand(ifaceIndex uint32, ip netip.Prefix) string {
-	return fmt.Sprintf(setVirtualIP_Template, ifaceIndex, ip.Addr, ip.Bits)
+	return fmt.Sprintf(setVirtualIP_Template, ifaceIndex, ip.Addr(), ip.Bits())
 }
 
 // установить MTU для адаптера

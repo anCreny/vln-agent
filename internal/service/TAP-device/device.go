@@ -24,7 +24,7 @@ func (t *TAPDevice) SetMTU(ctx context.Context, mtu int) error {
 }
 
 func (t *TAPDevice) SetVirtualIP(ctx context.Context, ip netip.Prefix) error {
-	return t.SetVirtualIP(ctx, ip)
+	return t.adapter.SetIP(ctx, ip)
 }
 
 func (t *TAPDevice) WriteFrame(frame entity.Frame) {
@@ -32,4 +32,8 @@ func (t *TAPDevice) WriteFrame(frame entity.Frame) {
 	case t.inputBufferCh <- frame:
 	default:
 	}
+}
+
+func (t *TAPDevice) Restart(ctx context.Context) error {
+	return t.adapter.Restart(ctx)
 }

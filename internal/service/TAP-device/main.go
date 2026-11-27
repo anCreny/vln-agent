@@ -47,12 +47,9 @@ func (t *TAPDevice) Init(ctx context.Context) error {
 
 	t.healthMonitor = newHealthMonitor(t.logger)
 	t.inputBufferCh = make(chan entity.Frame, cnst.FrameChannelCapacity)
+	t.outputCh = make(chan entity.Frame, cnst.FrameChannelCapacity)
 	t.wg = sync.WaitGroup{}
 	t.done = make(chan struct{})
-
-	if err := t.adapter.Restart(ctx); err != nil {
-		return fmt.Errorf("ошибка во время перезагрузки адаптера: %w", err)
-	}
 
 	// input
 	t.wg.Add(1)

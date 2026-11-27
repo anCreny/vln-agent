@@ -2,6 +2,7 @@ package windowsadapter
 
 import (
 	"context"
+	"fmt"
 	"main/internal/entity"
 	"net/netip"
 )
@@ -17,12 +18,23 @@ func (w *WindowsPlatformAdapter) Read() (entity.Frame, error) {
 }
 
 func (w *WindowsPlatformAdapter) Restart(ctx context.Context) error {
+	if err := w.iface.Close(); err != nil {
+		w.logger.Warn("во время закрытия подключения к адаптеру произошла ошибка")
+	}
+
 	ifaceIndex, err := w.pws.RestartAdapter(ctx, w.ifaceIndex)
 	if err != nil {
 		return err
 	}
 
 	w.ifaceIndex = ifaceIndex
+
+	iface, err := ConnectNetAdapter(w.name, w.componentID)
+	if err != nil {
+		return fmt.Errorf("ошибка при подключении к адаптеру: %w", err)
+	}
+
+	w.iface = iface
 
 	return nil
 }
@@ -42,5 +54,5 @@ func (w *WindowsPlatformAdapter) SetMTU(ctx context.Context, mtu int) error {
 }
 
 func (w *WindowsPlatformAdapter) Write(frame entity.Frame) (int, error) {
-	return w.Write(frame)
+	return w.iface.Write(frame)
 }

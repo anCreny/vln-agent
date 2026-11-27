@@ -99,7 +99,7 @@ func (a *Agent) startRedirectFromCoreToTAP(ctx context.Context) error {
 
 		a.logger.Error(
 			fmt.Sprintf("при получении канала чтения из Core произошла ошибка: %v", err),
-			slog.Int("попытка", retryCount),
+			slog.Int("попытка", retryCount+1),
 		)
 		retryCount++
 		select {
@@ -154,7 +154,7 @@ func (a *Agent) startRedirectFromTAPToCore(ctx context.Context) error {
 
 		a.logger.Error(
 			fmt.Sprintf("при получении канала чтения из TAP произошла ошибка: %v", lastError),
-			slog.Int("попытка", retryCount),
+			slog.Int("попытка", retryCount+1),
 		)
 		retryCount++
 		select {
@@ -182,7 +182,7 @@ func (a *Agent) startRedirectFromTAPToCore(ctx context.Context) error {
 
 			case frame, ok := <-a.tapReadCh:
 				if ok {
-					a.tap.WriteFrame(frame)
+					a.core.SendPackage(frame)
 				} else {
 					a.logger.Info("канал чтения из TAP был закрыт")
 					close(a.stop)

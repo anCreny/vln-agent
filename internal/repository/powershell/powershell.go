@@ -1,21 +1,30 @@
 package powershell
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"main/internal/entity"
 	"main/internal/repository/powershell/models"
 	"net/netip"
 	"os/exec"
+	"strings"
 )
 
 func (p *Powershell) GetTAPAdapterByGUID(ctx context.Context, guid string) (entity.WindowsTAPAdapter, error) {
 	command := getAdapterByGUIDCommand(guid)
 
-	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
 	if err != nil {
-		return entity.WindowsTAPAdapter{}, fmt.Errorf("ошибка при выполнении powershell команды: %w", err)
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return entity.WindowsTAPAdapter{}, fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	var res models.TAPAdapter
@@ -29,24 +38,37 @@ func (p *Powershell) GetTAPAdapterByGUID(ctx context.Context, guid string) (enti
 func (p *Powershell) RestartAdapter(ctx context.Context, ifaceIndex uint32) (uint32, error) {
 	command := restartAdapterCommand(ifaceIndex)
 
-	out, err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).CombinedOutput()
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
 	if err != nil {
-		return 0, fmt.Errorf("ошибка при выполнении powershell команды: %w", err)
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return 0, fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
 	}
 
-	var res models.RestartResult
+	var res uint32
 	if err := json.Unmarshal(out, &res); err != nil {
 		return 0, fmt.Errorf("ошибка при десериализации ответа от powershell команды: %w", err)
 	}
 
-	return res.InterfaceIndex, nil
+	return res, nil
 }
 
 func (p *Powershell) SetMTU(ctx context.Context, ifaceIndex uint32, mtu int) error {
 	command := setMTUCommand(ifaceIndex, mtu)
 
-	if err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).Run(); err != nil {
-		return fmt.Errorf("ошибка при выполнении powershell команды: %w", err)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	if err != nil {
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	return nil
@@ -55,8 +77,15 @@ func (p *Powershell) SetMTU(ctx context.Context, ifaceIndex uint32, mtu int) err
 func (p *Powershell) SetVirtualIP(ctx context.Context, ifaceIndex uint32, addr netip.Prefix) error {
 	command := setVirtualIPCommand(ifaceIndex, addr)
 
-	if err := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command).Run(); err != nil {
-		return fmt.Errorf("ошибка при выполнении powershell команды: %w", err)
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	if err != nil {
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	return nil

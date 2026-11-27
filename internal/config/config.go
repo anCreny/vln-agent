@@ -12,9 +12,12 @@ type Config struct {
 	CoreTCPPort string
 }
 
-func Init() (Config, bool, error) {
+// Config, debug, dry, error
+func Init() (Config, bool, bool, error) {
 
 	debugFlag := pflag.Bool("debug", false, "Включает вывод логов отладки.")
+
+	dryFlag := pflag.Bool("dry", false, "Изолированный запуск.")
 
 	guid := pflag.String("guid", "", "Идентификатор адаптера сети в windows.")
 
@@ -24,21 +27,21 @@ func Init() (Config, bool, error) {
 
 	pflag.Parse()
 
-	if guid == nil || *guid == "" {
-		return Config{}, false, errors.New("guid не предоставлен")
+	if *guid == "" {
+		return Config{}, false, false, errors.New("guid не предоставлен")
 	}
 
-	if host == nil || *host == "" {
-		return Config{}, false, errors.New("core_host не предоставлен")
+	if *host == "" {
+		return Config{}, false, false, errors.New("core_host не предоставлен")
 	}
 
-	if tcpPort == nil || *tcpPort == "" {
-		return Config{}, false, errors.New("core_port не предоставлен")
+	if *tcpPort == "" {
+		return Config{}, false, false, errors.New("core_port не предоставлен")
 	}
 
 	return Config{
 		GUID:        *guid,
 		CoreHost:    *host,
 		CoreTCPPort: *tcpPort,
-	}, *debugFlag, nil
+	}, *dryFlag, *debugFlag, nil
 }

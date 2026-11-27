@@ -17,6 +17,7 @@ type TAPDevice interface {
 	HealthStatus() entity.HealthStatus
 
 	Init(ctx context.Context) error
+	Restart(ctx context.Context) error
 	Stop()
 }
 

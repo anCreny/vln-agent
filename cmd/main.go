@@ -9,6 +9,7 @@ import (
 	tapdevice "main/internal/service/TAP-device"
 	"main/internal/service/agent"
 	"main/internal/service/core"
+	corelocal "main/internal/service/core-local"
 	"os"
 	"os/signal"
 	"runtime"
@@ -34,7 +35,7 @@ func main() {
 
 	logger.Info("стартуем агента")
 
-	cfg, debug, cfgErr := config.Init()
+	cfg, debug, dry, cfgErr := config.Init()
 	if cfgErr != nil {
 		logger.Error(fmt.Sprintf("во время сбора конфигурации произошла ошибка: %v", cfgErr))
 		os.Exit(1)
@@ -62,7 +63,7 @@ func main() {
 		logger.Warn("платформа не поддерживается", slog.String("os_detected", "linux"))
 		os.Exit(0)
 	case "windows":
-		pws := powershell.New()
+		pws := powershell.New(logger)
 		windowsTapAdapter, err := tapdevice.NewForWindows(ctx, cfg.GUID, pws, logger)
 		if err != nil {
 			logger.Error(fmt.Sprintf("во время создания адаптера TAP произошла ошибка: %v", err))
@@ -76,7 +77,14 @@ func main() {
 
 	logger.Info("создаем подключение с ядром")
 
-	coreConnect := core.New(cfg.CoreHost, cfg.CoreTCPPort, logger)
+	var coreConnect agent.VLNCore
+
+	if dry {
+		logger.Info("агент запускается в изолированном режиме")
+		coreConnect = corelocal.New(logger)
+	} else {
+		coreConnect = core.New(cfg.CoreHost, cfg.CoreTCPPort, logger)
+	}
 
 	logger.Info("собираем агента")
 
