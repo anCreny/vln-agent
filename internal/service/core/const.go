@@ -10,6 +10,5 @@ const (
 )
 
 const (
-	SlogGroupName = "CORE"
-	SlogAuthor    = "core"
+	SlogAuthor = "core"
 )

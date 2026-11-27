@@ -3,7 +3,6 @@ package agent
 import "time"
 
 // slog
-const SlogGroupName = "AGENT"
 const SlogAuthor = "agent"
 
 // retry

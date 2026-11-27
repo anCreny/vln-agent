@@ -56,7 +56,7 @@ func New(host, tcpPort string, logger *slog.Logger) *Core {
 	return &Core{
 		host:    host,
 		tcpPort: tcpPort,
-		logger: logger.WithGroup(SlogGroupName).With(slog.Attr{
+		logger: logger.With(slog.Attr{
 			Key:   "author",
 			Value: slog.StringValue(SlogAuthor),
 		}),
@@ -64,7 +64,10 @@ func New(host, tcpPort string, logger *slog.Logger) *Core {
 }
 
 func (c *Core) Stop() {
-	close(c.done)
+
+	if c.done != nil {
+		close(c.done)
+	}
 
 	c.wg.Wait()
 

@@ -86,6 +86,7 @@ func main() {
 
 	if err := ag.Start(ctx); err != nil {
 		logger.Error(fmt.Sprintf("во время запуска агента произошла ошибка: %v", err))
+		os.Exit(1)
 	}
 
 	logger.Info("агент успешно запущен")

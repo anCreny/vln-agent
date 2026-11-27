@@ -21,7 +21,7 @@ func New(tap TAPDevice, core VLNCore, logger *slog.Logger) *Agent {
 	return &Agent{
 		tap:  tap,
 		core: core,
-		logger: logger.WithGroup(SlogGroupName).With(slog.Attr{
+		logger: logger.With(slog.Attr{
 			Key:   "author",
 			Value: slog.StringValue(SlogAuthor),
 		}),

@@ -14,25 +14,25 @@ type Config struct {
 
 func Init() (Config, bool, error) {
 
-	var debugFlag bool
-
-	debugFlagValue := pflag.Bool("debug", false, "Включает вывод логов отладки.")
-	if debugFlagValue != nil {
-		debugFlag = *debugFlagValue
-	}
+	debugFlag := pflag.Bool("debug", false, "Включает вывод логов отладки.")
 
 	guid := pflag.String("guid", "", "Идентификатор адаптера сети в windows.")
-	if guid == nil {
+
+	host := pflag.String("core_host", "", "Адрес ядра.")
+
+	tcpPort := pflag.String("core_port", "", "TCP порт ядра.")
+
+	pflag.Parse()
+
+	if guid == nil || *guid == "" {
 		return Config{}, false, errors.New("guid не предоставлен")
 	}
 
-	host := pflag.String("core_host", "", "Адрес ядра.")
-	if host == nil {
+	if host == nil || *host == "" {
 		return Config{}, false, errors.New("core_host не предоставлен")
 	}
 
-	tcpPort := pflag.String("core_port", "", "TCP порт ядра.")
-	if tcpPort == nil {
+	if tcpPort == nil || *tcpPort == "" {
 		return Config{}, false, errors.New("core_port не предоставлен")
 	}
 
@@ -40,5 +40,5 @@ func Init() (Config, bool, error) {
 		GUID:        *guid,
 		CoreHost:    *host,
 		CoreTCPPort: *tcpPort,
-	}, debugFlag, nil
+	}, *debugFlag, nil
 }
