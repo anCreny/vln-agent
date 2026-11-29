@@ -2,13 +2,15 @@ package corelocal
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"main/internal/entity"
+	"net"
 	"net/netip"
 )
 
-func (l *LocalCore) StartLink(ctx context.Context, MAC string) (entity.CoreInstuctions, error) {
-	l.logger.Debug("сопряжение начато", slog.String("MAC", MAC))
+func (l *LocalCore) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions func(ctx context.Context, instructions entity.CoreInstuctions) error) error {
+	l.logger.Debug("локальное сопряжение начато", slog.String("MAC", MAC.String()))
 
 	l.MAC = MAC
 
@@ -19,11 +21,11 @@ func (l *LocalCore) StartLink(ctx context.Context, MAC string) (entity.CoreInstu
 		MTU:              TAPInstactionsMTU,
 	}
 
-	return instructions, nil
-}
+	if err := setInstructions(ctx, instructions); err != nil {
+		return fmt.Errorf("произошла ошибка при применении настроек ядра: %w", err)
+	}
 
-func (l *LocalCore) FinishLink(ctx context.Context) error {
-	l.logger.Debug("сопряжение установлено")
+	l.logger.Debug("локальное сопряжение установлено")
 
 	return nil
 }

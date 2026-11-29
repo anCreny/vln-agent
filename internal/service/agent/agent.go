@@ -2,10 +2,9 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"time"
+	"main/internal/entity"
 )
 
 // запускаем работу агента
@@ -16,8 +15,7 @@ func (a *Agent) Start(ctx context.Context) error {
 
 	// порядок:
 	// 1. сопряжение tap <-> ядро
-	// 2. инициализировать tap и ядро
-	// 3. открыть каналы связи (Core -> TAP / TAP -> Core)
+	// 2. открыть каналы связи (Core -> TAP / TAP -> Core)
 
 	// сопряжение
 
@@ -27,173 +25,131 @@ func (a *Agent) Start(ctx context.Context) error {
 		return fmt.Errorf("при получении MAC произошла ошибка: %w", err)
 	}
 
-	a.logger.Debug("старт сопряжения", slog.String("MAC", mac))
+	a.logger.Debug("старт сопряжения", slog.String("MAC", mac.String()))
 
-	// начнем сопряжение и получим инструкции от ядра
-	instructions, err := a.core.StartLink(ctx, mac)
-	if err != nil {
-		return fmt.Errorf("произошла ошибка во время начала сопряжения: %w", err)
-	}
+	// начнем сопряжение и применение настроек ядра
+	if err := a.core.Link(ctx, mac, func(ctx context.Context, instructions entity.CoreInstuctions) error {
+		a.logger.Debug(
+			"установка инструкций от ядра",
+			slog.String("virtual_ip", instructions.VirtualIPAddress.String()),
+			slog.Int("MTU", instructions.MTU),
+		)
 
-	a.logger.Debug(
-		"установка инструкций от ядра",
-		slog.String("virtual_ip", instructions.VirtualIPAddress.String()),
-		slog.Int("MTU", instructions.MTU),
-	)
+		if err := a.tap.SetMTU(ctx, instructions.MTU); err != nil {
+			return fmt.Errorf("произошла ошибка при установке MTU для TAP: %w", err)
+		}
 
-	// применим полученные инструкции
+		if err := a.tap.SetVirtualIP(ctx, instructions.VirtualIPAddress); err != nil {
+			return fmt.Errorf("произошла ошибка при установке виртуального IP для TAP: %w", err)
+		}
 
-	if err := a.tap.SetMTU(ctx, instructions.MTU); err != nil {
-		return fmt.Errorf("произошла ошибка при установке MTU для TAP: %w", err)
-	}
-
-	if err := a.tap.SetVirtualIP(ctx, instructions.VirtualIPAddress); err != nil {
-		return fmt.Errorf("произошла ошибка при установке виртуального IP для TAP: %w", err)
-	}
-
-	// завершим сопряжение
-	if err := a.core.FinishLink(ctx); err != nil {
-		return fmt.Errorf("произошла ошибка при завершении сопряжения: %w", err)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("произошла ошибка во время сопряжения: %w", err)
 	}
 
 	a.logger.Debug("сопряжение установлено успешно")
 
-	// инициализируем ядро и tap
-
-	if err := a.tap.Init(ctx); err != nil {
-		return fmt.Errorf("произошла ошибка при инициализации TAP: %w", err)
-	}
-
-	a.logger.Debug("TAP инициализирован и готов")
-
-	if err := a.core.Init(); err != nil {
-		return fmt.Errorf("произошла ошибка при инициализации Core: %w", err)
-	}
-
-	a.logger.Debug("Core инициализирован и готов")
+	a.healthMonitor = startHealthMonitoring(a.logger)
+	a.MonitorHealth()
+	a.logger.Debug("отслеживание здоровья включено")
 
 	// откроем каналы связи
 
 	// старт Core -> TAP
-	if err := a.startRedirectFromCoreToTAP(ctx); err != nil {
-		return fmt.Errorf("произошла ошибка при установлении пересылки Core -> TAP: %w", err)
-	}
+	a.startRedirectFromCoreToTAP()
 
 	// старт TAP -> Core
-	if err := a.startRedirectFromTAPToCore(ctx); err != nil {
-		return fmt.Errorf("произошла ошибка при установлении пересылки TAP -> Core: %w", err)
-	}
+	a.startRedirectFromTAPToCore()
 
 	return nil
 }
 
-func (a *Agent) startRedirectFromCoreToTAP(ctx context.Context) error {
-	var retryCount int
+func (a *Agent) startRedirectFromCoreToTAP() {
+	coreToTAPBufferCh := make(chan entity.Frame, BufferCapacity)
 
-	for retryCount < RetryGetCoreReadChannel {
-		readCh, err := a.core.ReadChannel()
-		if err == nil {
-			a.coreReadCh = readCh
-			break
-		}
-
-		a.logger.Error(
-			fmt.Sprintf("при получении канала чтения из Core произошла ошибка: %v", err),
-			slog.Int("попытка", retryCount+1),
-		)
-		retryCount++
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(RetryTimeBackoff):
-		}
-
-	}
-
-	if retryCount == RetryGetCoreReadChannel {
-		return fmt.Errorf("не удалось получить канал чтения из Core после %d попыток", RetryGetCoreReadChannel)
-	}
-
-	if a.coreReadCh == nil {
-		return errors.New("полученный канал чтения из Core является nil")
-	}
-
+	// горутина чтения
 	go func() {
 		for {
 			select {
 			case <-a.stop:
-				a.logger.Info("доставка Core -> TAP была остановлена")
+				a.logger.Debug("чтение из Core остановлено")
+				close(coreToTAPBufferCh)
 				return
+			default:
+				pack, err := a.core.GetPackage()
+				a.healthMonitor.noteCoreError(err)
+				if err != nil {
+					continue
+				}
 
-			case frame, ok := <-a.coreReadCh:
-				if ok {
-					a.core.SendPackage(frame)
-				} else {
-					a.logger.Info("канал чтения из Core был закрыт")
-					close(a.stop)
+				select {
+				case coreToTAPBufferCh <- pack:
+				default:
 				}
 			}
 		}
 	}()
 
-	return nil
-}
-
-func (a *Agent) startRedirectFromTAPToCore(ctx context.Context) error {
-	// читаем из TAP, пишем в core
-	var (
-		retryCount int
-	)
-
-	for retryCount < RetryGetTAPReadChannel {
-		readCh, lastError := a.tap.ReadChannel()
-		if lastError == nil {
-			a.tapReadCh = readCh
-			break
-		}
-
-		a.logger.Error(
-			fmt.Sprintf("при получении канала чтения из TAP произошла ошибка: %v", lastError),
-			slog.Int("попытка", retryCount+1),
-		)
-		retryCount++
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(RetryTimeBackoff):
-		}
-	}
-
-	if retryCount == RetryGetTAPReadChannel {
-		return fmt.Errorf("не удалось получить канал чтения из TAP после %d попыток", RetryGetTAPReadChannel)
-
-	}
-
-	if a.tapReadCh == nil {
-		return errors.New("полученный канал чтения из TAP является nil")
-	}
-
+	// горутина записи
 	go func() {
 		for {
 			select {
 			case <-a.stop:
-				a.logger.Info("доставка TAP -> Core была остановлена")
+				a.logger.Debug("запись в TAP остановлена")
 				return
+			case pack := <-coreToTAPBufferCh:
+				err := a.tap.WriteFrame(pack)
+				a.healthMonitor.noteTAPError(err)
+			}
+		}
+	}()
+}
 
-			case frame, ok := <-a.tapReadCh:
-				if ok {
-					a.core.SendPackage(frame)
-				} else {
-					a.logger.Info("канал чтения из TAP был закрыт")
-					close(a.stop)
+func (a *Agent) startRedirectFromTAPToCore() {
+	TAPToCoreBufferCh := make(chan entity.Frame, BufferCapacity)
+
+	// горутина чтения
+	go func() {
+		for {
+			select {
+			case <-a.stop:
+				a.logger.Debug("чтение из TAP остановлено")
+				close(TAPToCoreBufferCh)
+				return
+			default:
+				frame, err := a.tap.ReadFrame()
+				a.healthMonitor.noteTAPError(err)
+				if err != nil {
+					continue
+				}
+
+				select {
+				case TAPToCoreBufferCh <- frame:
+				default:
 				}
 			}
 		}
 	}()
 
-	return nil
+	// горутина записи
+	go func() {
+		for {
+			select {
+			case <-a.stop:
+				a.logger.Debug("запись в Core остановлена")
+				return
+			case frame := <-TAPToCoreBufferCh:
+				err := a.core.SendPackage(frame)
+				a.healthMonitor.noteCoreError(err)
+			}
+		}
+	}()
 }
 
 func (a *Agent) Stop() {
 	close(a.stop)
+
+	a.core.Close()
+	a.tap.Close()
 }

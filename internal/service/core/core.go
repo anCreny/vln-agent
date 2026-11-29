@@ -1,22 +1,18 @@
 package core
 
 import (
-	"errors"
+	cnst "main/internal/const"
 	"main/internal/entity"
 )
 
-func (c *Core) ReadChannel() (<-chan entity.Frame, error) {
-	if c.outputCh != nil {
-		return c.outputCh, nil
-	}
-
-	return nil, errors.New("read channel is nil")
+func (c *Core) GetPackage() (entity.Frame, error) {
+	buf := make([]byte, c.mtu+cnst.FrameSizeAddtitional)
+	bytes, err := c.udpConn.Read(buf)
+	return buf[:bytes], err
 }
 
-func (c *Core) SendPackage(pack entity.Frame) {
-	select {
-	case c.inputBufferCh <- pack:
-	default:
-		// если буффер переполнен, просто дропает frame
-	}
+func (c *Core) SendPackage(pack entity.Frame) error {
+	_, err := c.udpConn.Write(pack)
+	return err
+
 }

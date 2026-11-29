@@ -31,17 +31,21 @@ func Init() (Config, bool, bool, error) {
 		return Config{}, false, false, errors.New("guid не предоставлен")
 	}
 
-	if *host == "" {
-		return Config{}, false, false, errors.New("core_host не предоставлен")
-	}
+	if !*dryFlag {
 
-	if *tcpPort == "" {
-		return Config{}, false, false, errors.New("core_port не предоставлен")
+		if *host == "" {
+			return Config{}, false, false, errors.New("core_host не предоставлен")
+		}
+
+		if *tcpPort == "" {
+			return Config{}, false, false, errors.New("core_port не предоставлен")
+		}
+
 	}
 
 	return Config{
 		GUID:        *guid,
 		CoreHost:    *host,
 		CoreTCPPort: *tcpPort,
-	}, *dryFlag, *debugFlag, nil
+	}, *debugFlag, *dryFlag, nil
 }

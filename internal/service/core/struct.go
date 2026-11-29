@@ -1,7 +1,9 @@
 package core
 
+import "net"
+
 type StartLinkRequest struct {
-	MAC string `json:"mac"`
+	MAC net.HardwareAddr `json:"mac"`
 }
 
 type StartLinkResponse struct {

@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"main/internal/config"
-	"main/internal/repository/powershell"
 	tapdevice "main/internal/service/TAP-device"
 	"main/internal/service/agent"
 	"main/internal/service/core"
 	corelocal "main/internal/service/core-local"
 	"os"
 	"os/signal"
-	"runtime"
 )
 
 func main() {
@@ -51,31 +49,11 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	logger.Info("определение OS...")
-
-	var tapAdapter agent.TAPDevice
-
-	switch runtime.GOOS {
-	case "darwin":
-		logger.Warn("платформа не поддерживается", slog.String("os_detected", "darwin"))
-		os.Exit(0)
-	case "linux":
-		logger.Warn("платформа не поддерживается", slog.String("os_detected", "linux"))
-		os.Exit(0)
-	case "windows":
-		pws := powershell.New(logger)
-		windowsTapAdapter, err := tapdevice.NewForWindows(ctx, cfg.GUID, pws, logger)
-		if err != nil {
-			logger.Error(fmt.Sprintf("во время создания адаптера TAP произошла ошибка: %v", err))
-			os.Exit(1)
-		}
-
-		tapAdapter = windowsTapAdapter
+	tap, err := tapdevice.New(ctx, cfg.GUID, logger)
+	if err != nil {
+		logger.Error("во время создания сетевого адаптера TAP произошла ошибка", slog.String("error", err.Error()))
+		os.Exit(1)
 	}
-
-	logger.Info("OS определена и создан для нее соответствующий адаптер сетевого интерфейса")
-
-	logger.Info("создаем подключение с ядром")
 
 	var coreConnect agent.VLNCore
 
@@ -88,7 +66,7 @@ func main() {
 
 	logger.Info("собираем агента")
 
-	ag := agent.New(tapAdapter, coreConnect, logger)
+	ag := agent.New(tap, coreConnect, logger)
 
 	logger.Info("начинаем запуск агента...")
 
@@ -103,12 +81,7 @@ func main() {
 
 	logger.Info("завершаю работу агента...")
 
-	coreConnect.Stop()
-	logger.Info("связь с ядром остановлена")
-
-	tapAdapter.Stop()
-	logger.Info("подключение к сетевому адаптеру остановлено")
-
 	ag.Stop()
+
 	logger.Info("агент остановлен")
 }

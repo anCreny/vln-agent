@@ -1,28 +1,30 @@
 package corelocal
 
 import (
+	"bytes"
+	"errors"
 	"log/slog"
 	"main/internal/entity"
-	"strings"
 
 	"github.com/songgao/packets/ethernet"
 )
 
-func (l *LocalCore) ReadChannel() (<-chan entity.Frame, error) {
-	// возвращаем noop канал, туда мы никогда ничего писать не будем
-	return make(chan entity.Frame, 1), nil
+func (l *LocalCore) GetPackage() (entity.Frame, error) {
+	return nil, errors.New("ошибки не будет")
 }
 
-func (l *LocalCore) SendPackage(pack entity.Frame) {
+func (l *LocalCore) SendPackage(pack entity.Frame) error {
 	ethFrame := ethernet.Frame(pack)
 
 	frameMac := ethFrame.Source()
 
-	if !strings.EqualFold(l.MAC, frameMac.String()) {
-		l.logger.Warn("MAC пришедшего кадра не совпадает с записанным", slog.String("incoming_MAC", frameMac.String()), slog.String("saved_MAC", l.MAC))
+	if !bytes.Equal(frameMac, l.MAC) {
+		l.logger.Warn("MAC пришедшего кадра не совпадает с записанным", slog.String("incoming_MAC", frameMac.String()), slog.String("saved_MAC", l.MAC.String()))
 	}
 
-	l.logger.Info("пришел кадр", slog.String("payload", string(ethFrame.Payload())), slog.String("type", MapFrameType(ethFrame.Ethertype())))
+	l.count.Add(1)
+
+	return nil
 }
 
 func MapFrameType(t ethernet.Ethertype) string {

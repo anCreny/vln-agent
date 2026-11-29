@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func (c *Core) StartLink(ctx context.Context, MAC string) (entity.CoreInstuctions, error) {
+func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions func(ctx context.Context, instructions entity.CoreInstuctions) error) error {
 	tcpAddr := net.JoinHostPort(c.host, c.tcpPort)
 	d := net.Dialer{}
 
@@ -24,26 +24,26 @@ func (c *Core) StartLink(ctx context.Context, MAC string) (entity.CoreInstuction
 	c.logger.Debug("устанавливаю tcp соединение с ядром", slog.String("addr", tcpAddr))
 
 	// устанавливаем tcp соединение
-	conn, err := d.DialContext(ctx, "tcp4", tcpAddr)
+	tcpConn, err := d.DialContext(ctx, "tcp4", tcpAddr)
 	if err != nil {
-		return entity.CoreInstuctions{}, fmt.Errorf("во время установления tcp соединения с ядром произошла ошибка: %w", err)
+		return fmt.Errorf("во время установки tcp соединения с ядром произошла ошибка: %w", err)
 	}
+	defer tcpConn.Close()
 
 	request := StartLinkRequest{
 		MAC: MAC,
 	}
 
-	conn.SetWriteDeadline(time.Now().Add(TCPRequestTimeout))
+	tcpConn.SetWriteDeadline(time.Now().Add(TCPRequestTimeout))
 
 	c.logger.Debug("отправляю запрос на сопряжение")
 
-	if err := json.NewEncoder(conn).Encode(request); err != nil {
-		conn.Close()
-		return entity.CoreInstuctions{}, fmt.Errorf("ошибка при отправке запроса в ядро по tcp: %w", err)
+	if err := json.NewEncoder(tcpConn).Encode(request); err != nil {
+		return fmt.Errorf("ошибка при отправке запроса в ядро по tcp: %w", err)
 	}
 
-	conn.SetReadDeadline(time.Now().Add(StartLinkResponseTimeout))
-	decoder := json.NewDecoder(conn)
+	tcpConn.SetReadDeadline(time.Now().Add(StartLinkResponseTimeout))
+	decoder := json.NewDecoder(tcpConn)
 
 	var resp StartLinkResponse
 	errChan := make(chan error, 1)
@@ -52,70 +52,56 @@ func (c *Core) StartLink(ctx context.Context, MAC string) (entity.CoreInstuction
 		errChan <- err
 	}()
 
-	c.logger.Debug("ожидаю ответа на запрос на сопряжение...")
+	c.logger.Debug("ожидаю ответ на запрос сопряжения...")
 
 	select {
 	case <-ctx.Done():
-		conn.Close()
-		return entity.CoreInstuctions{}, ctx.Err()
+		return ctx.Err()
 	case err := <-errChan:
 		if err != nil {
-			conn.Close()
-			return entity.CoreInstuctions{}, fmt.Errorf("ошибка при десериализации полученного ответа от ядра по tcp: %w", err)
+			return fmt.Errorf("ошибка при десериализации полученного ответа от ядра по tcp: %w", err)
 		}
 	}
 
-	c.logger.Debug("ответ на запрос на сопряжение получен", slog.String("инструкции ядра", fmt.Sprintf("%+v", resp)))
+	c.logger.Debug("ответ на запрос сопряжения получен", slog.String("инструкции ядра", fmt.Sprintf("%+v", resp)))
 
 	virtualIP, err := netip.ParsePrefix(resp.VirtualIP)
 	if err != nil {
-		conn.Close()
-		return entity.CoreInstuctions{}, fmt.Errorf("ошибка при парсинге виртуального адреса %s: %w", resp.VirtualIP, err)
+		return fmt.Errorf("ошибка при парсинге виртуального адреса %s: %w", resp.VirtualIP, err)
 	}
 
-	res := entity.CoreInstuctions{
+	instructions := entity.CoreInstuctions{
 		VirtualIPAddress: virtualIP,
 		MTU:              resp.MTU,
 	}
 
-	c.linkKey = resp.LinkKey
-	c.udpPort = resp.UDPPort
+	// устанавливаем инструкции ядра
+	if err := setInstructions(ctx, instructions); err != nil {
+		return fmt.Errorf("произошла ошибка при применении настроек ядра: %w", err)
+	}
+
 	c.mtu = resp.MTU
 
-	conn.SetDeadline(time.Time{})
-	c.tcpDecoder = decoder
-	c.tcpConn = conn
+	tcpConn.SetDeadline(time.Time{})
 
-	c.logger.Debug("первая фаза сопряжение пройдена")
-
-	return res, nil
-}
-
-func (c *Core) FinishLink(ctx context.Context) error {
-	udpAddr := net.JoinHostPort(c.host, c.udpPort)
-	d := net.Dialer{}
-
-	// цель: завершить процесс сопряжения с ядром
-	// план:
-	// 1. отправить по полученному UDP порту ключ сопряжения
-	// 2. дождаться ответа по tcp об успешном завершении сопряжения
+	udpAddr := net.JoinHostPort(c.host, resp.UDPPort)
 
 	c.logger.Debug("открываем udp соединение с ядром", slog.String("addr", udpAddr))
 	// открываем долгоживущее udp соединение с ядром
-	conn, err := d.DialContext(ctx, "udp4", udpAddr)
+	udpConn, err := d.DialContext(ctx, "udp4", udpAddr)
 	if err != nil {
 		return fmt.Errorf("ошибка при установлении udp соединения с ядром: %w", err)
 	}
 
 	// формируем датаграмму для сопряжения
 	pack := FinishLinkFrame{
-		LinkKey: c.linkKey,
+		LinkKey: resp.LinkKey,
 	}
 
 	// превращаем ее в байты
 	packBytes, err := json.Marshal(pack)
 	if err != nil {
-		conn.Close()
+		udpConn.Close()
 		return fmt.Errorf("ошибка сериализации данных: %w", err)
 	}
 
@@ -126,8 +112,8 @@ func (c *Core) FinishLink(ctx context.Context) error {
 
 	// асинхронно ждем ответа
 	go func() {
-		c.tcpConn.SetReadDeadline(time.Now().Add(FinishLinkResponseRetries * FinishLinkResponseTimeout))
-		err := c.tcpDecoder.Decode(&coreApprove)
+		tcpConn.SetReadDeadline(time.Now().Add(FinishLinkResponseRetries * FinishLinkResponseTimeout))
+		err := decoder.Decode(&coreApprove)
 		errCh <- err
 	}()
 
@@ -136,39 +122,37 @@ func (c *Core) FinishLink(ctx context.Context) error {
 		c.logger.Debug("отправляю тестовую udp датаграмму в ядро", slog.Int("попытка", retryCount+1), slog.String("датаграмма", fmt.Sprintf("%+v", pack)))
 
 		// отправляем пакет
-		if _, err := conn.Write(packBytes); err != nil {
-			conn.Close()
+		if _, err := udpConn.Write(packBytes); err != nil {
+			udpConn.Close()
 			return fmt.Errorf("ошибка отправки данных в ядро по udp: %w", err)
 		}
 
 		select {
 		case err := <-errCh:
 			if err != nil {
-				conn.Close()
+				udpConn.Close()
 				return fmt.Errorf("ошибка при чтении подтверждения от ядра по tcp: %w", err)
 			} else {
 				if coreApprove.LinkKey != pack.LinkKey {
-					conn.Close()
+					udpConn.Close()
 					return fmt.Errorf("ключ сопряжения не совпадает: отправленный ключ - '%s' | полученный ключ - '%s'", pack.LinkKey, coreApprove.LinkKey)
 				}
 				// положительное окончание сопряжения
 
 				c.logger.Debug("сопряжение успешно установлено")
 
-				c.linked.Store(true)
-				c.tcpConn.SetDeadline(time.Time{})
-				c.udpConn = conn
+				c.udpConn = udpConn
 
 				return nil
 			}
 		case <-ctx.Done():
-			conn.Close()
+			udpConn.Close()
 			return ctx.Err()
 		case <-time.After(FinishLinkResponseTimeout):
 			retryCount++
 		}
 	}
 
-	conn.Close()
+	udpConn.Close()
 	return errors.New("не удалось дождаться от ядра подтверждения сопряжения")
 }

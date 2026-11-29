@@ -9,3 +9,6 @@ const SlogAuthor = "agent"
 const RetryGetTAPReadChannel = 3
 const RetryGetCoreReadChannel = 3
 const RetryTimeBackoff = 1 * time.Second
+
+// buffer
+const BufferCapacity = 1000
