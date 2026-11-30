@@ -124,6 +124,10 @@ func (t *TAPDevice) SetVirtualIP(ctx context.Context, ip netip.Prefix) error {
 	return t.pws.SetVirtualIP(ctx, t.adapter.interfaceIndex, ip)
 }
 
+func (t *TAPDevice) SetHighPriority(ctx context.Context) error {
+	return t.pws.SetHighInterfacePriority(ctx, t.adapter.interfaceIndex)
+}
+
 func (t *TAPDevice) WriteFrame(frame entity.Frame) error {
 	_, err := t.iface.Write(frame)
 	return err

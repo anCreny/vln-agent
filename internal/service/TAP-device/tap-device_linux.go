@@ -47,6 +47,10 @@ func (t *TAPDevice) WriteFrame(frame entity.Frame) error {
 	panic("unimplemented")
 }
 
+func (t *TAPDevice) SetHighPriority(ctx context.Context) error {
+	panic("unimplemented")
+}
+
 func New(_ context.Context, _ string, _ *slog.Logger) (*TAPDevice, error) {
 	return nil, errors.New("платформа не поддерживается")
 }

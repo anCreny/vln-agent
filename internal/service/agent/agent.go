@@ -43,6 +43,10 @@ func (a *Agent) Start(ctx context.Context) error {
 			return fmt.Errorf("произошла ошибка при установке виртуального IP для TAP: %w", err)
 		}
 
+		if err := a.tap.SetHighPriority(ctx); err != nil {
+			return fmt.Errorf("произошла ошибка при установке наивысшего приоритета для TAP: %w", err)
+		}
+
 		return nil
 	}); err != nil {
 		return fmt.Errorf("произошла ошибка во время сопряжения: %w", err)

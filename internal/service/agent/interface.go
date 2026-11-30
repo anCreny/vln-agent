@@ -14,6 +14,7 @@ type TAPDevice interface {
 	GetMAC() (net.HardwareAddr, error)
 	SetMTU(ctx context.Context, mtu int) error
 	SetVirtualIP(ctx context.Context, ip netip.Prefix) error
+	SetHighPriority(ctx context.Context) error
 
 	Restart(ctx context.Context) error
 	Close()
