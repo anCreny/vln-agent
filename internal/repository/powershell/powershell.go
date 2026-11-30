@@ -90,3 +90,42 @@ func (p *Powershell) SetVirtualIP(ctx context.Context, ifaceIndex uint32, addr n
 
 	return nil
 }
+
+func (p *Powershell) SetHighInterfacePriority(ctx context.Context, ifaceIndex uint32) error {
+	command := setHighInterfacePriotityCommand(ifaceIndex)
+
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	if err != nil {
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
+	}
+
+	return nil
+}
+
+func (p *Powershell) GetSubnetsAndRoutes(ctx context.Context, ifaceIndex uint32) (entity.NetData, error) {
+	command := getSubnetsAndRoutesCommand(ifaceIndex)
+
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command)
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+	if err != nil {
+		p.logger.Debug("проблемная команда", slog.String("команда", command))
+		return entity.NetData{}, fmt.Errorf("ошибка при выполнении powershell команды: %w; %s", err, strings.TrimSpace(stderr.String()))
+	}
+
+	var res models.NetData
+	if err := json.Unmarshal(out, &res); err != nil {
+		return entity.NetData{}, fmt.Errorf("ошибка при десериализации ответа от powershell команды: %w", err)
+	}
+
+	return res.ToEntity(), nil
+}

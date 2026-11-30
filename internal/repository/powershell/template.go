@@ -95,3 +95,43 @@ if ($tapAdapters.Count -ne 1) {
 func restartAdapterCommand(ifaceIndex uint32) string {
 	return fmt.Sprintf(restartAdapter_Template, ifaceIndex)
 }
+
+// установить приоритет 1
+
+var setHighInterfacePriotity_Template = `
+Set-NetIPInterface -InterfaceIndex %d -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric 1 -ErrorAction Stop
+	`
+
+func setHighInterfacePriotityCommand(ifaceIndex uint32) string {
+	return fmt.Sprintf(setHighInterfacePriotity_Template, ifaceIndex)
+}
+
+// получить список подсетей и роутов
+
+var getSubnetsAndRoutes_Template = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
+$tapIndex = [uint32]%d
+
+$subnets = @(
+    Get-NetIPAddress -AddressFamily IPv4 -PolicyStore ActiveStore |
+        Where-Object { $_.InterfaceIndex -ne $tapIndex } |
+        Select-Object IPAddress, PrefixLength
+)
+
+$routes = @(
+    Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore |
+        Where-Object { $_.InterfaceIndex -ne $tapIndex } |
+        Select-Object DestinationPrefix
+)
+
+[pscustomobject]@{
+    Subnets = $subnets
+    Routes  = $routes
+} | ConvertTo-Json -Depth 4 -Compress
+	`
+
+func getSubnetsAndRoutesCommand(ifaceIndex uint32) string {
+	return fmt.Sprintf(getSubnetsAndRoutes_Template, ifaceIndex)
+}
