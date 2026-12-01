@@ -2,6 +2,7 @@ package corelocal
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"main/internal/entity"
@@ -23,6 +24,12 @@ func (l *LocalCore) SendPackage(pack entity.Frame) error {
 	}
 
 	l.count.Add(1)
+
+	return nil
+}
+
+func (l *LocalCore) ProcessTCPConnection(ctx context.Context) error {
+	<-ctx.Done()
 
 	return nil
 }

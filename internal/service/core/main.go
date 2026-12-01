@@ -27,6 +27,7 @@ type Core struct {
 	mtu int
 
 	udpConn net.Conn
+	tcpConn net.Conn
 
 	logger *slog.Logger
 }
@@ -48,4 +49,6 @@ func (c *Core) Close() {
 			c.logger.Warn("udp соединение с ядром закрылось с ошибкой", slog.String("error", err.Error()))
 		}
 	}
+
+	c.tcpConn.Close()
 }

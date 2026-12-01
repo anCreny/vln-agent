@@ -75,6 +75,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	go func() {
+		if err := coreConnect.ProcessTCPConnection(ctx); err != nil {
+			logger.Warn("агент непредвиденно останавливается", slog.Any("причина", err))
+			cancel()
+		}
+	}()
+
 	logger.Info("агент успешно запущен")
 
 	<-ctx.Done()

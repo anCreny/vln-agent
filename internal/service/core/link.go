@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	cnst "main/internal/const"
 	"main/internal/entity"
 	"net"
 	"net/netip"
@@ -28,7 +30,6 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 	if err != nil {
 		return fmt.Errorf("во время установки tcp соединения с ядром произошла ошибка: %w", err)
 	}
-	defer tcpConn.Close()
 
 	request := StartLinkRequest{
 		MAC: MAC,
@@ -39,6 +40,7 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 	c.logger.Debug("отправляю запрос на сопряжение")
 
 	if err := json.NewEncoder(tcpConn).Encode(request); err != nil {
+		tcpConn.Close()
 		return fmt.Errorf("ошибка при отправке запроса в ядро по tcp: %w", err)
 	}
 
@@ -56,9 +58,15 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 
 	select {
 	case <-ctx.Done():
+		if err := tcpConn.Close(); err != nil {
+			c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
 		return ctx.Err()
 	case err := <-errChan:
 		if err != nil {
+			if err := tcpConn.Close(); err != nil {
+				c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+			}
 			return fmt.Errorf("ошибка при десериализации полученного ответа от ядра по tcp: %w", err)
 		}
 	}
@@ -67,6 +75,10 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 
 	virtualIP, err := netip.ParsePrefix(resp.VirtualIP)
 	if err != nil {
+		if err := tcpConn.Close(); err != nil {
+			c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
+
 		return fmt.Errorf("ошибка при парсинге виртуального адреса %s: %w", resp.VirtualIP, err)
 	}
 
@@ -77,6 +89,10 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 
 	// устанавливаем инструкции ядра
 	if err := setInstructions(ctx, instructions); err != nil {
+		if err := tcpConn.Close(); err != nil {
+			c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
+
 		return fmt.Errorf("произошла ошибка при применении настроек ядра: %w", err)
 	}
 
@@ -90,6 +106,10 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 	// открываем долгоживущее udp соединение с ядром
 	udpConn, err := d.DialContext(ctx, "udp4", udpAddr)
 	if err != nil {
+		if err := tcpConn.Close(); err != nil {
+			c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
+
 		return fmt.Errorf("ошибка при установлении udp соединения с ядром: %w", err)
 	}
 
@@ -101,7 +121,13 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 	// превращаем ее в байты
 	packBytes, err := json.Marshal(pack)
 	if err != nil {
-		udpConn.Close()
+		if err := tcpConn.Close(); err != nil {
+			c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
+
+		if err := udpConn.Close(); err != nil {
+			c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+		}
 		return fmt.Errorf("ошибка сериализации данных: %w", err)
 	}
 
@@ -123,18 +149,38 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 
 		// отправляем пакет
 		if _, err := udpConn.Write(packBytes); err != nil {
-			udpConn.Close()
+			if err := tcpConn.Close(); err != nil {
+				c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+			}
+
+			if err := udpConn.Close(); err != nil {
+				c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+			}
 			return fmt.Errorf("ошибка отправки данных в ядро по udp: %w", err)
 		}
 
 		select {
 		case err := <-errCh:
 			if err != nil {
-				udpConn.Close()
+				if err := tcpConn.Close(); err != nil {
+					c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+				}
+
+				if err := udpConn.Close(); err != nil {
+					c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+				}
+
 				return fmt.Errorf("ошибка при чтении подтверждения от ядра по tcp: %w", err)
 			} else {
 				if coreApprove.LinkKey != pack.LinkKey {
-					udpConn.Close()
+					if err := tcpConn.Close(); err != nil {
+						c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+					}
+
+					if err := udpConn.Close(); err != nil {
+						c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+					}
+
 					return fmt.Errorf("ключ сопряжения не совпадает: отправленный ключ - '%s' | полученный ключ - '%s'", pack.LinkKey, coreApprove.LinkKey)
 				}
 				// положительное окончание сопряжения
@@ -143,16 +189,61 @@ func (c *Core) Link(ctx context.Context, MAC net.HardwareAddr, setInstructions f
 
 				c.udpConn = udpConn
 
+				tcpConn.SetDeadline(time.Time{})
+				c.tcpConn = tcpConn
+
 				return nil
 			}
 		case <-ctx.Done():
-			udpConn.Close()
+			if err := tcpConn.Close(); err != nil {
+				c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+			}
+
+			if err := udpConn.Close(); err != nil {
+				c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+			}
+
 			return ctx.Err()
 		case <-time.After(FinishLinkResponseTimeout):
 			retryCount++
 		}
 	}
 
-	udpConn.Close()
+	if err := tcpConn.Close(); err != nil {
+		c.logger.Warn("tcp соединение закрылось в ошибкой", slog.Any("error", err))
+	}
+
+	if err := udpConn.Close(); err != nil {
+		c.logger.Warn("udp соединение закрылось в ошибкой", slog.Any("error", err))
+	}
+
 	return errors.New("не удалось дождаться от ядра подтверждения сопряжения")
+}
+
+func (c *Core) ProcessTCPConnection(ctx context.Context) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		default:
+			buf := make([]byte, c.mtu+cnst.FrameSizeAddtitional)
+			bytes, err := c.tcpConn.Read(buf)
+			if err != nil {
+				if errors.Is(err, net.ErrClosed) {
+					return nil
+				}
+
+				if errors.Is(err, io.EOF) {
+					return errors.New("соединение с ядром разоравно")
+				}
+
+				c.logger.Warn("ошибка чтения пакета из tcp соединения", slog.Any("error", err))
+				continue
+			}
+
+			pack := buf[:bytes]
+
+			c.logger.Info("пришел пакет из tcp соединения, обработка команд не реализована, обработан не будет.", slog.String("package", string(pack)))
+		}
+	}
 }

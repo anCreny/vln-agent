@@ -25,6 +25,7 @@ type VLNCore interface {
 	GetPackage() (entity.Frame, error)
 
 	Link(ctx context.Context, MAC net.HardwareAddr, setInstructions func(ctx context.Context, instructions entity.CoreInstuctions) error) error
+	ProcessTCPConnection(ctx context.Context) error
 
 	Close()
 }
